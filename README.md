@@ -1,8 +1,11 @@
 # SLATE case
 
 A slim, wall-mountable 3D-printed case for the **LILYGO T5 4.7" E-Paper S3 (touch version, H716)**
-with a 2500 mAh LiPo inside – the enclosure of the [SLATE](https://github.com/TheCabbageBaggage/slate)
-Home Assistant e-paper panel.
+with a 2500 mAh LiPo inside.
+
+It is the enclosure of **[SLATE](https://github.com/TheCabbageBaggage/slate)**, an ESPHome
+firmware that turns this board into a touch e-paper panel for Home Assistant. Firmware, setup and the
+battery gauge live in that repository; this one contains only the hardware.
 
 Fully parametric: one FreeCAD Python script generates every part, checks it for collisions with the
 board and battery, and exports print-ready STL plus STEP.
@@ -38,6 +41,16 @@ All files are in [`out/`](out/), already in print orientation.
 | `wall_plate.stl` | wall side down | 136 x 50 x 3.5 mm | 2 countersunk holes (50 mm apart), 2 mushroom pins, 4 magnet pockets, centre mark |
 | `band_test.stl` | as is | back 9 mm of the shell | quick test of buttons, USB-C and microSD (~30 min) |
 | `slate_case.step` / `.FCStd` | – | – | for editing in any CAD |
+
+## Hardware
+
+| Part | Details | Reference |
+|---|---|---|
+| LILYGO T5 4.7" E-Paper S3, touch (H716) | ESP32-S3-WROOM-1 N16R8, ED047TC1 960 × 540, GT911 touch, PCB V2.3/V2.4 | [product page](https://lilygo.cc/products/t5-4-7-inch-e-paper-v2-3) · [wiki](https://wiki.lilygo.cc/products/t5-series/t5-e-paper/) · [repo + PCB drawing](https://github.com/Xinyuan-LilyGO/LilyGo-EPD47/tree/esp32s3) |
+| LiPo battery 505573 | 1S 3.7 V, 2500 mAh, 73 × 55 × 5 mm, JST-PH 2.0 | generic part, any brand with these dimensions |
+
+Not compatible with the basic version without touch glass (smaller front), the original ESP32 T5 4.7"
+or the **T5 4.7" S3 Pro** (different board).
 
 ## Bill of materials
 
@@ -92,7 +105,7 @@ Everything is driven by the parameter block at the top of [`case.py`](case.py), 
 | `KEY_X`, `KEY_TRAVEL`, `KEY_SHANK`, `KEY_HEAD` | 62.3, 6, 4.4, 8 | keyholes |
 | `INSERT_D`, `INSERT_DEPTH` | 4.0, 7 | heat-set inserts |
 | `BTN_GAP` | 0.3 | button nub → switch at rest |
-| `LOGO_W`, `FRONT_LOGO_L` | 88, 56 | logo sizes (CI minimum 30 mm) |
+| `LOGO_ENGRAVE`, `LOGO_W`, `FRONT_LOGO_L` | True, 88, 56 | logo on/off and sizes (CI minimum 30 mm) |
 
 ### Build
 
@@ -136,13 +149,34 @@ ref/              board reference data (LILYGO PCB drawing, STEP, schematic, off
 tools/            DXF inspection helpers
 ```
 
-## Sources and licences
+## Related
+
+- **[SLATE](https://github.com/TheCabbageBaggage/slate)** – ESPHome firmware for this panel (Home
+  Assistant dashboard, touch, partial refresh, battery level and charging indicator).
+
+## Sources
 
 - Board geometry: LILYGO [LilyGo-EPD47](https://github.com/Xinyuan-LilyGO/LilyGo-EPD47/tree/esp32s3)
-  (`shell/EPD47-S3.dxf`, STEP shells, V2.4 schematic; GPL-3.0). The copies in `ref/` keep their
-  original licence.
+  (`shell/EPD47-S3.dxf`, STEP shells, V2.4 schematic).
 - Touch-glass measurements cross-checked with
   [magro/enclosure_lilygo_t5-4-7-inch-e-paper-v2-3](https://codeberg.org/magro/enclosure_lilygo_t5-4-7-inch-e-paper-v2-3)
   and confirmed by the v1 print.
-- The acta.lab logo is a trademark of acta.lab. It is included for this device only and is not covered
-  by any licence of this repository.
+
+## License
+
+The case design (model, scripts, generated STL/STEP/FCStd, renders, documentation) is licensed under
+**[Creative Commons Attribution-NonCommercial-ShareAlike 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)**
+(CC BY-NC-SA 4.0), see [LICENSE](LICENSE).
+
+- **Use, print, modify and share it freely** for personal, educational and other non-commercial purposes.
+- **Attribution required:** remixes and copies must credit *SLATE case by Linus Kohl* and link to
+  `https://github.com/TheCabbageBaggage/slate-case`.
+- **Non-commercial:** no selling of the files, prints or kits without written permission.
+- **Share alike:** remixes must be published under the same licence.
+
+Exceptions, not covered by the licence above:
+
+- `ref/` holds third-party reference data from LILYGO (GPL-3.0) under their original licence.
+- The **acta.lab name and logo** (`assets/`, and the engravings in the models) are trademarks of
+  acta.lab and not licensed for reuse. Remixes must not carry them: set `LOGO_ENGRAVE = False` in
+  `case.py` and rebuild, or put your own mark there.

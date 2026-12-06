@@ -16,7 +16,7 @@ v2.0 vs v1.0 (v1 printed: glass, board and battery fit; case too thick, buttons 
 - buttons: flexure tabs in the top wall with inner nubs (no loose plungers)
 - USB-C: 1.2 mm wall at the port + 16 x 10 mm recess for the plug body
 - keyholes moved into the end walls, magnets rearranged
-- acta.lab lockup (icon + wordmark, paths from ~/acta-ci/brand) engraved into the back cover
+- acta.lab lockup (icon + wordmark, paths from the acta CI master SVG) engraved into the back cover
 """
 import os
 import re
@@ -29,7 +29,7 @@ VERSION = "2.1"
 V = App.Vector
 HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
 OUT = os.path.join(HERE, "out")
-LOGO_SVG = os.path.join(HERE, "assets", "acta-lab-lockup-hell.svg")   # copy of ~/acta-ci/brand (CI source)
+LOGO_SVG = os.path.join(HERE, "assets", "acta-lab-lockup-hell.svg")   # copy of the acta CI master file
 
 # ---------------------------------------------------------------- parameters (mm)
 GLASS_W, GLASS_H = 120.0, 67.0   # touch glass (confirmed by the v1 print)
@@ -70,6 +70,7 @@ BTN_DZ = 1.1                     # actuator centre below the PCB back face
 
 USB_Y, USB_DZ = 7.5, 1.75        # USB-C centre y, centre below the PCB back face
 
+LOGO_ENGRAVE = True              # False = no acta.lab logo (required for remixes, see README)
 LOGO_W = 88.0                    # width of the engraved lockup (back cover)
 LOGO_DEPTH = 0.6
 FRONT_LOGO_L = 56.0              # length of the vertical lockup on the wide right bezel (CI minimum 30 mm)
@@ -164,7 +165,8 @@ def front_shell():
         s = s.fuse(box(bx - 1.3, bx + 1.3, y_in + th - 0.01, y_out - 0.2, bz - 1.5, bz + 1.5))
     # acta.lab lockup on the wide right bezel, vertical, centred between window step and outer edge
     fx = (GL + WIN_L + WIN_W + 0.6 + OUT_W / 2) / 2
-    for t in logo_shapes(fx, 0.0, FRONT_LOGO_L, DEPTH - FRONT_LOGO_DEPTH, DEPTH + 0.01, view="front_up"):
+    for t in (logo_shapes(fx, 0.0, FRONT_LOGO_L, DEPTH - FRONT_LOGO_DEPTH, DEPTH + 0.01, view="front_up")
+              if LOGO_ENGRAVE else []):
         s = s.cut(t)
     return s.removeSplitter()
 
@@ -293,7 +295,8 @@ def back_plate():
         cuts.append(slot(KEY_SHANK, x, KEY_ENTRY_Y, KEY_HANG_Y, -1, BACK_T + 1))
     for x, y in MAG_POS:
         cuts.append(cyl(MAG_D + 0.3, -1, MAG_T + 0.05, x, y))
-    cuts += logo_shapes(0.0, 0.0, LOGO_W, -0.01, LOGO_DEPTH)
+    if LOGO_ENGRAVE:
+        cuts += logo_shapes(0.0, 0.0, LOGO_W, -0.01, LOGO_DEPTH)
     for c in cuts:
         s = s.cut(c)
     return s.removeSplitter()
