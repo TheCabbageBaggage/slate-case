@@ -25,7 +25,7 @@ import FreeCAD as App
 import Part
 import MeshPart
 
-VERSION = "2.0"
+VERSION = "2.1"
 V = App.Vector
 HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
 OUT = os.path.join(HERE, "out")
@@ -70,8 +70,10 @@ BTN_DZ = 1.1                     # actuator centre below the PCB back face
 
 USB_Y, USB_DZ = 7.5, 1.75        # USB-C centre y, centre below the PCB back face
 
-LOGO_W = 88.0                    # width of the engraved lockup
+LOGO_W = 88.0                    # width of the engraved lockup (back cover)
 LOGO_DEPTH = 0.6
+FRONT_LOGO_L = 56.0              # length of the vertical lockup on the wide right bezel (CI minimum 30 mm)
+FRONT_LOGO_DEPTH = 0.5           # lip is 1.2 mm over the glass -> 0.7 mm remains
 
 # ---------------------------------------------------------------- derived
 CAV_W, CAV_H = GLASS_W + FIT, GLASS_H + FIT
@@ -160,6 +162,10 @@ def front_shell():
     for bx in BTN_X:   # nubs on the tab inner faces + raised pads outside to find/press them
         s = s.fuse(box(bx - 1.0, bx + 1.0, BTN_TIP_Y + BTN_GAP, y_in + 0.01, bz - 1.0, bz + 1.0))
         s = s.fuse(box(bx - 1.3, bx + 1.3, y_in + th - 0.01, y_out - 0.2, bz - 1.5, bz + 1.5))
+    # acta.lab lockup on the wide right bezel, vertical, centred between window step and outer edge
+    fx = (GL + WIN_L + WIN_W + 0.6 + OUT_W / 2) / 2
+    for t in logo_shapes(fx, 0.0, FRONT_LOGO_L, DEPTH - FRONT_LOGO_DEPTH, DEPTH + 0.01, view="front_up"):
+        s = s.cut(t)
     return s.removeSplitter()
 
 
@@ -227,8 +233,12 @@ def svg_path_wires(d, tx, ty, xf):
     return wires
 
 
-def logo_shapes(cx, cy, width, z0, z1):
-    """Engraving tool solids for the acta.lab lockup, mirrored in X so it reads correctly from the back."""
+def logo_shapes(cx, cy, width, z0, z1, view="back"):
+    """Engraving tool solids for the acta.lab lockup.
+
+    view="back":     horizontal, mirrored in X so it reads correctly when looking at the back (-Z side).
+    view="front_up": seen from the front (+Z), rotated 90 deg CCW, reading bottom -> top (book-spine style).
+    """
     svg = open(LOGO_SVG).read()
     vb = [float(v) for v in re.search(r'viewBox="([^"]+)"', svg).group(1).split()]
     u0, u1, v0, v1 = 24.0, vb[2] - 24.0, 24.0, vb[3] - 24.0   # content box (24 px margin in the CI file)
@@ -236,11 +246,15 @@ def logo_shapes(cx, cy, width, z0, z1):
     uc, vc = (u0 + u1) / 2, (v0 + v1) / 2
 
     def xf(u, v):
-        return V(cx - (u - uc) * s, cy - (v - vc) * s, z0)
+        dx, dy = (u - uc) * s, -(v - vc) * s      # unmirrored, as seen from the front
+        if view == "back":
+            return V(cx - dx, cy + dy, z0)
+        return V(cx - dy, cy + dx, z0)            # rotate +90 deg
 
     h = z1 - z0
     # icon: rounded square pocket, white "a" and the dot stay raised
-    sq = rbox(92 * s, 92 * s, z0, z1, 20.2 * s, cx - (24 + 46 - uc) * s, cy - (24 + 46 - vc) * s)
+    ic = xf(24 + 46, 24 + 46)
+    sq = rbox(92 * s, 92 * s, z0, z1, 20.2 * s, ic.x, ic.y)
     a_d = re.search(r'translate\(21\.20,62\.70\)"><path fill="#ffffff" d="([^"]+)"', svg).group(1)
     a_face = Part.makeFace(svg_path_wires(a_d, 24 + 21.2, 24 + 62.7, xf), "Part::FaceMakerBullseye")
     dot = re.search(r'<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"', svg)

@@ -9,6 +9,7 @@ designed from scratch (not a remix).
 |---|---|---|
 | v1.0 (git tag) | 22.6 mm | printed: glass, board and battery fit; too thick, buttons not pressable, USB-C too deep |
 | **v2.0** (git tag) | **17.2 mm** | battery beside the tall parts, spring-tab buttons, USB-C at the outer wall, acta.lab logo |
+| **v2.1** (git tag) | 17.2 mm | + acta.lab lockup on the front, wide right bezel (vertical, 56 mm, 0.5 mm deep) |
 
 ## What changed in v2.0
 
