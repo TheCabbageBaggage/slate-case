@@ -2,3 +2,7 @@
 ref/magro/
 ref/t.bin
 __pycache__/
+*.FCBak
+*.FCStd1
+ref/ali_*.jpg
+ref/dxf.png
