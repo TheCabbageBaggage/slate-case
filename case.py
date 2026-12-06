@@ -1,66 +1,97 @@
-"""SLATE case for the LILYGO T5 4.7" E-Paper S3, touch version (H716, V2.3/V2.4) + 2500 mAh LiPo 505573.
+"""SLATE case v2.0 for the LILYGO T5 4.7" E-Paper S3, touch version (H716) + LiPo 505573.
 
 Parametric FreeCAD (Part workbench) script. Run headless:
-    freecad.cmd -c "exec(open('case.py').read())"
-Outputs (in ./out): front_shell, back_plate, wall_plate, button_plunger (x3), fit_test  as STL + one STEP + FCStd.
+    freecad.cmd -c "import os; os.chdir('<dir>'); __file__='case.py'; exec(open('case.py').read())"
+Set RUN_BUILD = False before exec() to only load the definitions (check.py / check_edges.py).
+Outputs (./out): front_shell, back_plate, wall_plate, band_test (STL) + slate_case.step + slate_case.FCStd
 
-Coordinates (assembled): X right, Y up (as seen from the front), Z towards the viewer.
-Z = 0 is the wall side (outer back face), Z = DEPTH is the front face.
+Coordinates (assembled): X right, Y up (seen from the front), Z towards the viewer.
+Z = 0 is the outer back face (wall side), Z = DEPTH the front face.
+Component positions come from LilyGO shell/EPD47-S3.dxf, transformed to case coordinates
+(PCB left edge x = -59.05, top edge y = 31.25); see README.md.
 
-Board data sources (see README.md): LilyGO shell/EPD47-S3.dxf (PCB outline + footprints),
-LilyGO wiki (121 x 67 x 12 mm), codeberg magro/enclosure... measured touch-glass 120 x 67, window 101 x 56.
-VERIFY GLASS_W / GLASS_H / STACK with a caliper before the big print; print fit_test.stl first.
+v2.0 vs v1.0 (v1 printed: glass, board and battery fit; case too thick, buttons and USB not usable)
+- battery sits beside the tall parts (JST, USB-C, ESP32 module, Grove sockets) instead of below them,
+  only over the low SMD zone: depth 22.6 -> 17.2 mm
+- buttons: flexure tabs in the top wall with inner nubs (no loose plungers)
+- USB-C: 1.2 mm wall at the port + 16 x 10 mm recess for the plug body
+- keyholes moved into the end walls, magnets rearranged
+- acta.lab lockup (icon + wordmark, paths from ~/acta-ci/brand) engraved into the back cover
 """
-import math
 import os
+import re
 
 import FreeCAD as App
 import Part
 import MeshPart
 
+VERSION = "2.0"
 V = App.Vector
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd(), "out")
+HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
+OUT = os.path.join(HERE, "out")
+LOGO_SVG = os.path.join(HERE, "assets", "acta-lab-lockup-hell.svg")   # copy of ~/acta-ci/brand (CI source)
 
 # ---------------------------------------------------------------- parameters (mm)
-GLASS_W, GLASS_H = 120.0, 67.0   # touch glass (front of the board unit)
-FIT = 0.6                        # total clearance per axis for the glass pocket
-STACK = 6.0                      # front of glass -> back of PCB
-PCB_W, PCB_H = 118.1, 63.1       # from DXF KeepOut layer
-PCB_DX, PCB_DY = 0.95, 2.25      # PCB top-left offset inside the glass (from front)
-COMP_H = 6.0                     # tallest part on the PCB back (JST, USB)
-LIP = 1.6                        # front bezel thickness
+GLASS_W, GLASS_H = 120.0, 67.0   # touch glass (confirmed by the v1 print)
+FIT = 0.6                        # total clearance per axis for the glass pocket (confirmed)
+STACK = 6.0                      # front of glass -> back of PCB (confirmed)
+PCB_W, PCB_H = 118.1, 63.1       # DXF KeepOut layer
+PCB_DX, PCB_DY = 0.95, 2.25      # PCB top-left offset inside the glass (seen from the front)
+LIP = 1.2                        # front bezel
 WALL = 2.4                       # long side walls
-END = 10.0                       # short end walls (hold the M3 inserts + countersinks)
-R_OUT = 5.0                      # outer corner radius
-BAT_L, BAT_W, BAT_T = 73.0, 55.0, 5.0   # LiPo 505573
-BACK_T = 2.6                     # back plate thickness
-REBATE = 1.2                     # back plate sits this far inside the shell outline
-WIN_W, WIN_H = 103.0, 58.0       # visible window (active area 101 x 56 + 1 mm)
-WIN_L, WIN_T = 3.0, 3.0          # window offset from glass left / top edge
+END = 9.0                        # end walls (M3 inserts, keyhole channels)
+R_OUT = 4.0                      # outer corner radius
+BACK_T = 2.4                     # back cover
+REBATE = 1.2
 
-MAG_D, MAG_T = 10.0, 2.0         # disc magnets 10 x 2 mm, glued into the back
-MAG_POS = [(-34, 18), (-34, -18), (14, 18), (14, -18)]  # kept >15 mm away from the ESP32 antenna (lower right)
+BAT_L, BAT_W, BAT_T = 73.0, 55.0, 5.0     # LiPo 505573
+BAT_X0, BAT_Y0 = -56.5, -33.3            # battery lower-left corner; leads exit on the right towards the JST
+LOW_H = 2.2                              # max height of the parts under the battery (SMD, microSD socket, FPC)
+BAT_GAP = 0.4                            # battery top -> those parts
 
-KEY_X, KEY_HANG_Y, KEY_TRAVEL = 50.0, 16.0, 8.0  # keyholes at +-50 mm (100 mm screw spacing)
-KEY_SHANK, KEY_HEAD = 4.6, 9.2   # max screw shank / head diameter the keyhole takes
-KEY_SKIN, KEY_CH, KEY_CAP = 1.6, 3.0, 1.4
+WIN_W, WIN_H = 103.0, 58.0
+WIN_L, WIN_T = 3.0, 3.0
 
-INSERT_D, INSERT_DEPTH = 4.0, 8.0  # M3 heat-set insert hole (use 4.2 for some inserts)
-SCREW_D, SCREW_HEAD = 3.4, 6.4     # M3 countersunk
+MAG_D, MAG_T = 10.0, 2.0
+MAG_POS = [(-45, 19), (-45, -19), (5, 19), (5, -19)]   # >25 mm from the ESP32 module (x >= 31)
+
+KEY_X, KEY_HANG_Y, KEY_TRAVEL = 62.3, -12.0, 6.0      # keyholes in the end walls, 124.6 mm apart
+KEY_SHANK, KEY_HEAD, KEY_CH = 4.4, 8.0, 3.0
+
+INSERT_D, INSERT_DEPTH = 4.0, 7.0
+INS_X, INS_Y = 64.3, 28.8
+SCREW_D, SCREW_HEAD = 3.4, 6.4
+
+# side buttons RST / IO0 / IO21 (TS-019B footprints): x centres, actuator edge y
+BTN_X = (10.55, 18.9, 28.2)
+BTN_TIP_Y = 31.25                # actuators end at the PCB edge (footprint pads end at 30.35)
+BTN_GAP = 0.3                    # nub tip -> actuator at rest; tab travel ~0.8 mm
+BTN_DZ = 1.1                     # actuator centre below the PCB back face
+
+USB_Y, USB_DZ = 7.5, 1.75        # USB-C centre y, centre below the PCB back face
+
+LOGO_W = 88.0                    # width of the engraved lockup
+LOGO_DEPTH = 0.6
 
 # ---------------------------------------------------------------- derived
 CAV_W, CAV_H = GLASS_W + FIT, GLASS_H + FIT
 OUT_W, OUT_H = CAV_W + 2 * END, CAV_H + 2 * WALL
-PCB_Z = None  # set below
-DEPTH = BACK_T + BAT_T + 0.4 + 1.0 + COMP_H + STACK + LIP   # 22.6 with defaults
-PCB_Z = DEPTH - LIP - STACK                                  # back face of the PCB
-GL = -GLASS_W / 2   # glass left edge X
-GT = GLASS_H / 2    # glass top edge Y
+PCB_Z = BACK_T + BAT_T + BAT_GAP + LOW_H           # back face of the PCB
+DEPTH = PCB_Z + STACK + LIP
+GL, GT = -GLASS_W / 2, GLASS_H / 2
+PCB_X0, PCB_Y1 = GL + PCB_DX, GT - PCB_DY          # PCB left / top edge
+USB_Z = PCB_Z - USB_DZ
+KEY_ENTRY_Y = KEY_HANG_Y - KEY_TRAVEL
 
-
-def pcb_xy(px, py_from_top):
-    """PCB coordinates (from front: X from left edge, Y down from top edge) -> case XY."""
-    return GL + PCB_DX + px, GT - PCB_DY - py_from_top
+# tall parts on the PCB back (x0, x1, y0, y1, height) - from the DXF, for the interference check
+TALL = {
+    "USB-C": (52.6, 60.15, 2.65, 12.35, 3.5),
+    "JST battery": (20.3, 28.6, -0.75, 8.55, 6.0),
+    "ESP32 module": (31.0, 50.7, -30.15, -4.35, 3.3),
+    "Grove 1": (-31.4, -22.5, 25.0, 30.3, 6.0),
+    "Grove 2": (-20.7, -11.7, 25.0, 30.3, 6.0),
+    "buttons": (8.2, 30.6, 27.65, 30.35, 2.2),
+}
 
 
 def rbox(w, h, z0, z1, r=0.0, cx=0.0, cy=0.0):
@@ -72,13 +103,16 @@ def rbox(w, h, z0, z1, r=0.0, cx=0.0, cy=0.0):
     return b
 
 
+def box(x0, x1, y0, y1, z0, z1):
+    return Part.makeBox(x1 - x0, y1 - y0, z1 - z0, V(x0, y0, z0))
+
+
 def cyl(d, z0, z1, x, y):
     return Part.makeCylinder(d / 2, z1 - z0, V(x, y, z0))
 
 
 def slot(w, x, y0, y1, z0, z1):
-    """Vertical stadium slot of width w from y0 to y1 (centres)."""
-    s = Part.makeBox(w, abs(y1 - y0), z1 - z0, V(x - w / 2, min(y0, y1), z0))
+    s = box(x - w / 2, x + w / 2, min(y0, y1), max(y0, y1), z0, z1)
     return s.fuse(cyl(w, z0, z1, x, y0)).fuse(cyl(w, z0, z1, x, y1))
 
 
@@ -89,114 +123,188 @@ def fuse_all(shapes):
     return s.removeSplitter()
 
 
-INS_POS = [(sx * (CAV_W / 2 + END / 2), sy * (CAV_H / 2 - 5.0)) for sx in (-1, 1) for sy in (-1, 1)]
+INS_POS = [(sx * INS_X, sy * INS_Y) for sx in (-1, 1) for sy in (-1, 1)]
+
 
 # ---------------------------------------------------------------- front shell
 def front_shell():
     s = rbox(OUT_W, OUT_H, 0, DEPTH, R_OUT)
-    cuts = [rbox(CAV_W, CAV_H, BACK_T - 0.01, DEPTH - LIP, 1.0)]
-    # window with a 0.8 mm bevel step
-    wcx = GL + WIN_L + WIN_W / 2
-    wcy = GT - WIN_T - WIN_H / 2
+    cuts = [rbox(CAV_W, CAV_H, BACK_T - 0.01, DEPTH - LIP, 0.8)]
+    wcx, wcy = GL + WIN_L + WIN_W / 2, GT - WIN_T - WIN_H / 2
     cuts.append(rbox(WIN_W, WIN_H, DEPTH - LIP - 0.01, DEPTH + 1, 1.5, wcx, wcy))
-    cuts.append(rbox(WIN_W + 1.6, WIN_H + 1.6, DEPTH - 0.8, DEPTH + 1, 2.3, wcx, wcy))
-    # rebate for the back plate
+    cuts.append(rbox(WIN_W + 1.2, WIN_H + 1.2, DEPTH - 0.6, DEPTH + 1, 2.1, wcx, wcy))   # 0.6 mm step
     cuts.append(rbox(OUT_W - 2 * REBATE, OUT_H - 2 * REBATE, -1, BACK_T, R_OUT - REBATE))
-    # M3 insert holes
     cuts += [cyl(INSERT_D, BACK_T - 0.01, BACK_T + INSERT_DEPTH, x, y) for x, y in INS_POS]
-    # USB-C (right end): opening + counterbore for the plug overmold, 2 mm wall left
-    ux, uy = pcb_xy(PCB_W, 23.75)
-    uz = PCB_Z - 1.6
-    cuts.append(Part.makeBox(END + 2, 12.4, 7.0, V(CAV_W / 2 - 1, uy - 6.2, uz - 3.5)))
-    cuts.append(Part.makeBox(END, 14.0, 8.6, V(CAV_W / 2 + 2.0, uy - 7.0, uz - 4.3)))
-    # side buttons (top edge): RST, IO0, IO21 -> holes for the printed plungers
-    bz = PCB_Z - 1.2
-    for px in (87.25, 77.95, 69.6):
-        bx, _ = pcb_xy(px, 0)
-        cuts.append(Part.makeCylinder(1.7, WALL + 2, V(bx, CAV_H / 2 - 1, bz), V(0, 1, 0)))
-    # microSD slot (top edge)
-    tx0, _ = pcb_xy(49.7, 0)
-    tx1, _ = pcb_xy(64.6, 0)
-    cuts.append(Part.makeBox(tx1 - tx0 + 1.0, WALL + 2, 3.4, V(tx0 - 0.5, CAV_H / 2 - 1, PCB_Z - 2.6)))
+    # keyhole head channels behind the back cover (inside the end walls)
+    for sx in (-1, 1):
+        cuts.append(slot(KEY_HEAD + 0.4, sx * KEY_X, KEY_ENTRY_Y, KEY_HANG_Y, BACK_T - 0.01, BACK_T + KEY_CH))
+    # USB-C: 12.4 x 7 opening through a 1.2 mm wall + 16 x 10 recess for the plug body
+    xw = CAV_W / 2 + 1.2
+    cuts.append(box(CAV_W / 2 - 1, xw + 0.01, USB_Y - 6.2, USB_Y + 6.2, USB_Z - 3.5, USB_Z + 3.5))
+    rec = rbox(2 * OUT_W, 16.0, USB_Z - 5.0, USB_Z + 5.0, 2.0, 0, USB_Y)
+    cuts.append(rec.common(box(xw, OUT_W, -50, 50, -50, 50)))
+    # microSD slot (top wall)
+    cuts.append(box(-9.8, 6.0, CAV_H / 2 - 1, OUT_H, PCB_Z - 2.6, PCB_Z + 0.8))
+    # cantilever button tabs in the top wall: 1.0 mm thick, hinge on the +X side, free end at the button
+    bz = PCB_Z - BTN_DZ
+    y_in, y_out = CAV_H / 2, CAV_H / 2 + WALL
+    th, sl, tl, hz = 1.0, 0.5, 5.0, 2.2          # thickness, slot, length beyond the button, half height
+    for bx in BTN_X:
+        x0, x1 = bx - 1.3, bx + tl                   # x0 = free end
+        cuts.append(box(x0 - sl, x1, y_in - 1, y_out + 1, bz + hz, bz + hz + sl))      # upper slot
+        cuts.append(box(x0 - sl, x1, y_in - 1, y_out + 1, bz - hz - sl, bz - hz))      # lower slot
+        cuts.append(box(x0 - sl, x0, y_in - 1, y_out + 1, bz - hz - sl, bz + hz + sl))  # free-end slot
+        cuts.append(box(x0, x1, y_in + th, y_out + 1, bz - hz, bz + hz))                # thin to 1.0 from outside
     for c in cuts:
         s = s.cut(c)
+    for bx in BTN_X:   # nubs on the tab inner faces + raised pads outside to find/press them
+        s = s.fuse(box(bx - 1.0, bx + 1.0, BTN_TIP_Y + BTN_GAP, y_in + 0.01, bz - 1.0, bz + 1.0))
+        s = s.fuse(box(bx - 1.3, bx + 1.3, y_in + th - 0.01, y_out - 0.2, bz - 1.5, bz + 1.5))
     return s.removeSplitter()
 
 
-# ---------------------------------------------------------------- back plate
+# ---------------------------------------------------------------- acta.lab logo (paths from the CI file)
+def svg_path_wires(d, tx, ty, xf):
+    toks = re.findall(r"[MLHVQZmlhvqz]|-?\d*\.?\d+(?:[eE]-?\d+)?", d)
+    i, cmd = 0, None
+    cur = start = (0.0, 0.0)
+    wires, edges = [], []
+
+    def P(p):
+        return xf(p[0] + tx, p[1] + ty)
+
+    def seg(a, b):
+        if (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 > 1e-12:
+            edges.append(Part.LineSegment(P(a), P(b)).toShape())
+
+    def close():
+        nonlocal edges
+        if edges:
+            seg(cur, start)
+            wires.append(Part.Wire(Part.__sortEdges__(edges)))
+        edges = []
+
+    while i < len(toks):
+        t = toks[i]
+        if re.match(r"[A-Za-z]", t):
+            cmd = t
+            i += 1
+            if cmd in "Zz":
+                close()
+                cur = start
+                continue
+        rel, c = cmd.islower(), cmd.upper()
+        if c == "M":
+            p = (float(toks[i]), float(toks[i + 1])); i += 2
+            if rel:
+                p = (cur[0] + p[0], cur[1] + p[1])
+            close()
+            cur = start = p
+            cmd = "l" if rel else "L"
+        elif c == "L":
+            p = (float(toks[i]), float(toks[i + 1])); i += 2
+            if rel:
+                p = (cur[0] + p[0], cur[1] + p[1])
+            seg(cur, p); cur = p
+        elif c == "H":
+            x = float(toks[i]); i += 1
+            p = (cur[0] + x if rel else x, cur[1])
+            seg(cur, p); cur = p
+        elif c == "V":
+            y = float(toks[i]); i += 1
+            p = (cur[0], cur[1] + y if rel else y)
+            seg(cur, p); cur = p
+        elif c == "Q":
+            c1 = (float(toks[i]), float(toks[i + 1])); p = (float(toks[i + 2]), float(toks[i + 3])); i += 4
+            if rel:
+                c1 = (cur[0] + c1[0], cur[1] + c1[1]); p = (cur[0] + p[0], cur[1] + p[1])
+            if (cur[0] - p[0]) ** 2 + (cur[1] - p[1]) ** 2 > 1e-12:
+                bz = Part.BezierCurve()
+                bz.setPoles([P(cur), P(c1), P(p)])
+                edges.append(bz.toShape())
+            cur = p
+    close()
+    return wires
+
+
+def logo_shapes(cx, cy, width, z0, z1):
+    """Engraving tool solids for the acta.lab lockup, mirrored in X so it reads correctly from the back."""
+    svg = open(LOGO_SVG).read()
+    vb = [float(v) for v in re.search(r'viewBox="([^"]+)"', svg).group(1).split()]
+    u0, u1, v0, v1 = 24.0, vb[2] - 24.0, 24.0, vb[3] - 24.0   # content box (24 px margin in the CI file)
+    s = width / (u1 - u0)
+    uc, vc = (u0 + u1) / 2, (v0 + v1) / 2
+
+    def xf(u, v):
+        return V(cx - (u - uc) * s, cy - (v - vc) * s, z0)
+
+    h = z1 - z0
+    # icon: rounded square pocket, white "a" and the dot stay raised
+    sq = rbox(92 * s, 92 * s, z0, z1, 20.2 * s, cx - (24 + 46 - uc) * s, cy - (24 + 46 - vc) * s)
+    a_d = re.search(r'translate\(21\.20,62\.70\)"><path fill="#ffffff" d="([^"]+)"', svg).group(1)
+    a_face = Part.makeFace(svg_path_wires(a_d, 24 + 21.2, 24 + 62.7, xf), "Part::FaceMakerBullseye")
+    dot = re.search(r'<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"', svg)
+    dc = xf(24 + float(dot.group(1)), 24 + float(dot.group(2)))
+    icon = sq.cut(a_face.translated(V(0, 0, -0.5)).extrude(V(0, 0, h + 1)))
+    icon = icon.cut(cyl(2 * float(dot.group(3)) * s, z0 - 0.5, z1 + 0.5, dc.x, dc.y))
+    # wordmark "acta" + ".lab"
+    m = re.search(r'translate\(140\.10,97\.50\)">(.*?)</g>', svg, re.S).group(1)
+    words = []
+    for d in re.findall(r' d="([^"]+)"', m):
+        f = Part.makeFace(svg_path_wires(d, 140.1, 97.5, xf), "Part::FaceMakerBullseye")
+        words.append(f.extrude(V(0, 0, h)))
+    return [icon] + words
+
+
+# ---------------------------------------------------------------- back cover
 def back_plate():
-    pw, ph = OUT_W - 2 * REBATE - 0.3, OUT_H - 2 * REBATE - 0.3   # 0.15 mm gap all round
+    pw, ph = OUT_W - 2 * REBATE - 0.3, OUT_H - 2 * REBATE - 0.3
     adds = [rbox(pw, ph, 0, BACK_T, R_OUT - REBATE)]
-    # keyhole bosses (inside)
-    kb_y0 = KEY_HANG_Y - KEY_TRAVEL - KEY_HEAD / 2 - 2.4
-    kb_y1 = KEY_HANG_Y + KEY_HEAD / 2 + 2.4
-    ktop = KEY_SKIN + KEY_CH + KEY_CAP
-    for sx in (-1, 1):
-        adds.append(rbox(KEY_HEAD + 4.8, kb_y1 - kb_y0, 0, ktop, 2.0, sx * KEY_X, (kb_y0 + kb_y1) / 2))
-    # battery cradle ribs (gap on the right side for the leads to the JST)
-    bw, bh, rib = BAT_L + 1.5, BAT_W + 1.5, 1.2
-    zr0, zr1 = BACK_T - 0.01, BACK_T + 3.0
-    adds.append(rbox(bw + 2 * rib, rib, zr0, zr1, 0, 0, bh / 2 + rib / 2))
-    adds.append(rbox(bw + 2 * rib, rib, zr0, zr1, 0, 0, -bh / 2 - rib / 2))
-    adds.append(rbox(rib, bh, zr0, zr1, 0, -bw / 2 - rib / 2, 0))
-    for yy in (bh / 4 + 7, -bh / 4 - 7):
-        adds.append(rbox(rib, bh / 2 - 14, zr0, zr1, 0, bw / 2 + rib / 2, yy))
-    # posts pressing the PCB against the front bezel (only at the board edges, clear of parts)
-    for px, py in ((1.75, 13.25), (1.75, 49.25), (116.5, 9.0), (116.5, 41.0)):
-        x, y = pcb_xy(px, py)
-        adds.append(rbox(2.5, 8.0, BACK_T - 0.01, PCB_Z, 0.5, x, y))
+    zr0, zr1 = BACK_T - 0.01, BACK_T + 2.5
+    bx1, by1 = BAT_X0 + BAT_L + 0.4, BAT_Y0 + BAT_W + 0.4
+    adds.append(box(BAT_X0 - 0.4, bx1, by1, by1 + 1.2, zr0, zr1))     # top rib
+    adds.append(box(bx1, bx1 + 1.2, BAT_Y0 + 1, -2.0, zr0, zr1))      # right ribs, gap for the leads
+    adds.append(box(bx1, bx1 + 1.2, 10.0, by1, zr0, zr1))
+    # posts pressing the PCB against the bezel (board edges without parts)
+    for x, y in ((-58.6, 27.0), (-58.6, -27.0), (57.45, 22.25), (57.45, -27.0)):
+        adds.append(rbox(2.5, 6.0, zr0, PCB_Z, 0.5, x, y))
     s = fuse_all(adds)
     cuts = []
-    # countersunk M3 screw holes into the shell inserts
     for x, y in INS_POS:
         cuts.append(cyl(SCREW_D, -1, BACK_T + 1, x, y))
         cuts.append(Part.makeCone(SCREW_HEAD / 2, SCREW_D / 2, (SCREW_HEAD - SCREW_D) / 2, V(x, y, -0.001)))
-    # keyholes
     for sx in (-1, 1):
         x = sx * KEY_X
-        ye, yh = KEY_HANG_Y - KEY_TRAVEL, KEY_HANG_Y
-        cuts.append(cyl(KEY_HEAD, -1, KEY_SKIN + KEY_CH, x, ye))                 # entry
-        cuts.append(slot(KEY_SHANK, x, ye, yh, -1, KEY_SKIN + 0.01))             # shank slot
-        cuts.append(slot(KEY_HEAD, x, ye, yh, KEY_SKIN, KEY_SKIN + KEY_CH))      # head channel
-    # magnet pockets from outside, 0.6 mm skin left inside
+        cuts.append(cyl(KEY_HEAD + 0.4, -1, BACK_T + 1, x, KEY_ENTRY_Y))
+        cuts.append(slot(KEY_SHANK, x, KEY_ENTRY_Y, KEY_HANG_Y, -1, BACK_T + 1))
     for x, y in MAG_POS:
-        cuts.append(cyl(MAG_D + 0.3, -1, MAG_T + 0.2, x, y))
+        cuts.append(cyl(MAG_D + 0.3, -1, MAG_T + 0.05, x, y))
+    cuts += logo_shapes(0.0, 0.0, LOGO_W, -0.01, LOGO_DEPTH)
     for c in cuts:
         s = s.cut(c)
     return s.removeSplitter()
 
 
 # ---------------------------------------------------------------- wall plate with keyhole pins + magnets
-WP_T = 4.0
+WP_T = 3.5
 
 
 def wall_plate():
-    s = rbox(116, 50, 0, WP_T, 6.0)
+    s = rbox(136.0, 50.0, 0, WP_T, 6.0)
+    sh = BACK_T + 0.3
+    cone_h = (KEY_HEAD - 4.2) / 2
     for sx in (-1, 1):
         x, y = sx * KEY_X, KEY_HANG_Y
-        sh = KEY_SKIN + 0.3                     # shank length (case skin + play)
-        cone_h = (8.4 - 4.2) / 2
         pin = cyl(4.2, WP_T - 0.01, WP_T + sh, x, y)
-        pin = pin.fuse(Part.makeCone(2.1, 4.2, cone_h, V(x, y, WP_T + sh)))
-        pin = pin.fuse(cyl(8.4, WP_T + sh + cone_h - 0.01, WP_T + sh + cone_h + 0.4, x, y))
+        pin = pin.fuse(Part.makeCone(2.1, KEY_HEAD / 2, cone_h, V(x, y, WP_T + sh)))
+        pin = pin.fuse(cyl(KEY_HEAD, WP_T + sh + cone_h - 0.01, WP_T + sh + cone_h + 0.4, x, y))
         s = s.fuse(pin)
-    for x, y in MAG_POS:                       # same XY as the case magnets when it hangs
-        s = s.cut(cyl(MAG_D + 0.3, WP_T - MAG_T - 0.2, WP_T + 1, x, y))
-    for x in (-25, 25):                        # countersunk holes for 4 mm wood/plug screws
+    for x, y in MAG_POS:
+        s = s.cut(cyl(MAG_D + 0.3, WP_T - MAG_T - 0.05, WP_T + 1, x, y))
+    for x in (-25, 25):
         s = s.cut(cyl(4.5, -1, WP_T + 1, x, 0))
         s = s.cut(Part.makeCone(2.25, 4.5, 2.25, V(x, 0, WP_T - 2.25 + 0.001)))
-    # small level notches top centre
-    s = s.cut(Part.makeBox(1.0, 3.0, 1.0, V(-0.5, 22, WP_T - 0.6)))
-    return s.removeSplitter()
-
-
-# ---------------------------------------------------------------- button plunger (print flange down)
-def plunger():
-    gap = (CAV_H / 2) - (GT - PCB_DY - 0.9)   # inner wall -> button actuator tip
-    fl = 1.0
-    s = Part.makeBox(6.0, 3.0, fl, V(-3.0, -2.0, 0))                 # flange (Z 0..1)
-    s = s.fuse(cyl(3.0, fl - 0.01, fl + WALL + 1.0, 0, 0))            # shaft through wall, 1 mm proud
-    s = s.fuse(cyl(2.2, -(gap - fl - 0.4), 0.01, 0, 0))              # nub towards the switch
+    s = s.cut(box(-0.5, 0.5, 21.0, 25.1, WP_T - 0.6, WP_T + 1))   # centre mark (top)
     return s.removeSplitter()
 
 
@@ -207,32 +315,29 @@ def export(shape, name, rot=None):
         sh.rotate(V(0, 0, 0), V(1, 0, 0), rot)
     bb = sh.BoundBox
     sh.translate(V(-bb.Center.x, -bb.Center.y, -bb.ZMin))
-    mesh = MeshPart.meshFromShape(Shape=sh, LinearDeflection=0.03, AngularDeflection=0.2, Relative=False)
-    p = os.path.join(OUT, name + ".stl")
-    mesh.write(p)
-    print(f"{name:16s} {bb.XLength:6.1f} x {bb.YLength:5.1f} x {bb.ZLength:5.1f} mm  vol {shape.Volume / 1000:6.1f} cm3  valid={shape.isValid()}")
+    mesh = MeshPart.meshFromShape(Shape=sh, LinearDeflection=0.02, AngularDeflection=0.15, Relative=False)
+    mesh.write(os.path.join(OUT, name + ".stl"))
+    print(f"{name:12s} {bb.XLength:6.1f} x {bb.YLength:5.1f} x {bb.ZLength:5.1f} mm  vol {shape.Volume / 1000:5.1f} cm3  valid={shape.isValid()}")
 
 
 def build():
     os.makedirs(OUT, exist_ok=True)
-    fs, bp, wp, pl = front_shell(), back_plate(), wall_plate(), plunger()
-    fit = fs.common(rbox(OUT_W + 2, OUT_H + 2, DEPTH - LIP - 3.0, DEPTH + 1))
-    export(fs, "front_shell", rot=180)     # print front face down
-    export(bp, "back_plate")               # print outer face down
-    export(wp, "wall_plate")               # print wall side down
-    export(pl, "button_plunger")
-    export(fit, "fit_test", rot=180)
+    fs, bp, wp = front_shell(), back_plate(), wall_plate()
+    band = fs.common(box(-OUT_W, OUT_W, -OUT_H, OUT_H, BACK_T, PCB_Z + 1.5))
+    export(fs, "front_shell", rot=180)    # front face down
+    export(bp, "back_plate")              # logo face down
+    export(wp, "wall_plate")              # wall side down
+    export(band, "band_test")             # buttons + USB + microSD band, ~25 min
     doc = App.newDocument("slate_case")
-    for n, sh in (("front_shell", fs), ("back_plate", bp), ("wall_plate", wp), ("plunger", pl)):
-        o = doc.addObject("Part::Feature", n)
-        o.Shape = sh
-    doc.wall_plate.Placement.Base = V(0, 0, -WP_T - 15)    # exploded view
-    doc.back_plate.Placement.Base = V(0, 0, -8)
-    doc.plunger.Placement.Base = V(0, 60, 0)
+    for n, sh in (("front_shell", fs), ("back_plate", bp), ("wall_plate", wp)):
+        doc.addObject("Part::Feature", n).Shape = sh
+    doc.back_plate.Placement.Base = V(0, 0, -10)
+    doc.wall_plate.Placement.Base = V(0, 0, -25)
     doc.recompute()
     doc.saveAs(os.path.join(OUT, "slate_case.FCStd"))
     Part.export([doc.front_shell, doc.back_plate, doc.wall_plate], os.path.join(OUT, "slate_case.step"))
-    print(f"DEPTH {DEPTH:.1f}  outer {OUT_W:.1f} x {OUT_H:.1f}  PCB_Z {PCB_Z:.1f}")
+    print(f"v{VERSION}  DEPTH {DEPTH:.1f}  outer {OUT_W:.1f} x {OUT_H:.1f}  PCB_Z {PCB_Z:.1f}")
 
 
-build()
+if globals().get("RUN_BUILD", True):
+    build()
